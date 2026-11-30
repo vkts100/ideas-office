@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ideas Office</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0f1220; --card:#1a1f35; --text:#e8ebff; --muted:#8a91b4; --accent:#7c5cff; --ok:#2ecc71; --run:#f1c40f; --err:#e74c3c; }
+  * { box-sizing:border-box; font-family: "Segoe UI", system-ui, sans-serif; }
+  body { margin:0; background:var(--bg); color:var(--text); }
+  header { padding:18px 28px; font-size:22px; font-weight:700; border-bottom:1px solid #262c4a; }
+  header span { color:var(--accent); }
+  main { display:grid; grid-template-columns: 320px 1fr; gap:20px; padding:20px 28px; }
+  .card { background:var(--card); border-radius:14px; padding:18px; }
+  h2 { margin:0 0 14px; font-size:16px; color:var(--muted); text-transform:uppercase; letter-spacing:1px; }
+  .agent { display:flex; align-items:center; gap:10px; padding:10px; border-radius:10px; background:#141930; margin-bottom:8px; }
+  .dot { width:12px; height:12px; border-radius:50%; background:#555; flex:none; }
+  .dot.idle { background:var(--ok); } .dot.running { background:var(--run); animation:pulse 1s infinite; }
+  .dot.error { background:var(--err); } .dot.planned { background:#555; }
+  @keyframes pulse { 50% { opacity:.3; } }
+  .agent small { display:block; color:var(--muted); font-size:12px; }
+  .mic { width:110px; height:110px; border-radius:50%; border:none; background:var(--accent); color:#fff; font-size:44px; cursor:pointer; display:block; margin:10px auto; }
+  .mic.rec { background:var(--err); animation:pulse 1s infinite; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+  textarea { width:100%; min-height:60px; background:#141930; color:var(--text); border:1px solid #2a3157; border-radius:8px; padding:8px; }
+  button.go { background:var(--ok); color:#06210f; border:none; padding:10px 18px; border-radius:8px; font-weight:700; cursor:pointer; }
+  #recinfo { text-align:center; color:var(--muted); min-height:20px; }
+  .jobs { display:grid; grid-template-columns: repeat(auto-fill, minmax(260px,1fr)); gap:14px; }
+  .job { background:#141930; border-radius:10px; padding:10px; }
+  .job img { width:100%; border-radius:8px; display:block; }
+  .job .st { font-size:12px; color:var(--muted); margin-top:6px; word-break:break-word; }
+  .badge { font-size:11px; padding:2px 8px; border-radius:20px; background:#2a3157; }
+  .badge.done { background:var(--ok); color:#06210f; } .badge.failed { background:var(--err); }
+  a { color:#b9a8ff; }
+</style>
+</head>
+<body>
+<header>🏢 Ideas <span>Office</span></header>
+<main>
+  <section class="card">
+    <h2>Agents</h2>
+    <div id="agents"></div>
+  </section>
+
+  <section>
+    <div class="card">
+      <h2>New Thumbnail</h2>
+      <button id="mic" class="mic" title="Click to start / stop">🎤</button>
+      <div id="recinfo">Click the mic and describe your thumbnail (say the size too, e.g. 1280 x 720)</div>
+      <audio id="preview" controls style="width:100%;display:none;margin-top:8px"></audio>
+      <div class="row">
+        <label>Reference images: <input type="file" id="refs" accept="image/*" multiple></label>
+      </div>
+      <div class="row"><textarea id="text" placeholder="Optional: type extra notes here"></textarea></div>
+      <div class="row"><button class="go" id="send">Create thumbnail ▶</button></div>
+    </div>
+
+    <div class="card" style="margin-top:20px">
+      <h2>Thumbnails</h2>
+      <div class="jobs" id="jobs"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+let rec, chunks = [], audioBlob = null;
+const mic = document.getElementById('mic'), info = document.getElementById('recinfo'), preview = document.getElementById('preview');
+
+mic.onclick = async () => {
+  if (rec && rec.state === 'recording') { rec.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    chunks = []; rec = new MediaRecorder(stream);
+    rec.ondataavailable = e => chunks.push(e.data);
+    rec.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      audioBlob = new Blob(chunks, { type: 'audio/webm' });
+      preview.src = URL.createObjectURL(audioBlob); preview.style.display = 'block';
+      mic.classList.remove('rec'); info.textContent = 'Recorded. Listen, then click "Create thumbnail" (or click mic to record again).';
+    };
+    rec.start(); mic.classList.add('rec'); info.textContent = 'Recording... click the mic again to stop';
+  } catch (e) { info.textContent = 'Microphone not allowed: ' + e; }
+};
+
+document.getElementById('send').onclick = async () => {
+  const text = document.getElementById('text').value.trim();
+  if (!audioBlob && !text) { info.textContent = 'Please record your voice (or type a note) first.'; return; }
+  const fd = new FormData();
+  if (audioBlob) fd.append('audio', audioBlob, 'voice.webm');
+  for (const f of document.getElementById('refs').files) fd.append('refs', f);
+  fd.append('text', text);
+  info.textContent = 'Sending to Thumbnail Agent...';
+  await fetch('/api/thumbnail', { method: 'POST', body: fd });
+  audioBlob = null; preview.style.display = 'none';
+  document.getElementById('refs').value = ''; document.getElementById('text').value = '';
+  info.textContent = 'Sent! Watch the progress below.';
+  refresh();
+};
+
+function esc(s) { return (s || '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+async function refresh() {
+  const r = await fetch('/api/status'); const d = await r.json();
+  document.getElementById('agents').innerHTML = Object.values(d.agents).map(a =>
+    `<div class="agent"><div class="dot ${a.state}"></div><div><b>${esc(a.name)}</b>
+     <small>${esc(a.state)}${a.detail ? ' · ' + esc(a.detail) : ''}${a.updated ? ' · ' + a.updated : ''}</small></div></div>`).join('');
+  document.getElementById('jobs').innerHTML = d.jobs.map(j => `
+    <div class="job">
+      ${j.status === 'done' ? `<a href="/jobs/${j.id}/thumbnail.png" target="_blank"><img src="/jobs/${j.id}/thumbnail.png"></a>` : ''}
+      <div class="st"><span class="badge ${j.status}">${j.status}</span> ${esc(j.created)}
+        ${j.width ? ' · ' + j.width + 'x' + j.height : ''}
+        ${j.status === 'done' ? ` · <a href="/jobs/${j.id}/thumbnail.png" download>download</a>` : ''}</div>
+      ${j.transcript ? `<div class="st">🗣 ${esc(j.transcript)}</div>` : ''}
+      ${j.error ? `<div class="st" style="color:#ff8a80">⚠ ${esc(j.error)}</div>` : ''}
+    </div>`).join('') || '<div class="st">No thumbnails yet.</div>';
+}
+refresh(); setInterval(refresh, 2500);
+</script>
+</body>
+</html>
