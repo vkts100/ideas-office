@@ -1,0 +1,47 @@
+name: Thumbnail Agent
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "inputs/thumbnail/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: thumbnail-agent
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run thumbnail agent
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: python agents/thumbnail/agent.py
+
+      - name: Save outputs to repo
+        if: always()
+        run: |
+          git config user.name "ideas-office-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add outputs status || true
+          if git diff --cached --quiet; then
+            echo "Nothing new to commit"
+          else
+            git commit -m "Thumbnail agent output"
+            git pull --rebase
+            git push
+          fi
